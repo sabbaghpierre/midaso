@@ -73,7 +73,7 @@ fun rangeOf(prefs: Preferences): Range =
 // Layout buckets: Glance picks the largest one that fits the widget's current size.
 private val TINY = DpSize(50.dp, 50.dp)
 private val NARROW = DpSize(130.dp, 50.dp)
-private val SMALL = DpSize(130.dp, 150.dp)
+private val SMALL = DpSize(130.dp, 160.dp)
 private val WIDE = DpSize(250.dp, 50.dp)
 private val MEDIUM = DpSize(250.dp, 150.dp)
 private val LARGE = DpSize(250.dp, 250.dp)
@@ -88,6 +88,7 @@ private val DOWN = Color(0xFFFB7185)
 private val COIN_INK = Color(0xFF1A1208)
 private val BTC = Color(0xFFF7931A)
 private val GOLD = Color(0xFFE8B931)
+private val ETH = Color(0xFF8A9EF0)
 
 private const val STALE_AFTER_MS = 30 * 60 * 1000L
 
@@ -162,6 +163,11 @@ private class Asset(
     fun change() = (if (up) "▲ " else "▼ ") + String.format(Locale.US, "%.2f%%", abs(quote.changePercent))
 }
 
+/** Everything a layout needs. `dense` is true when Ethereum is shown as a third asset. */
+private class Ui(val assets: List<Asset>, val priceColor: Color, val status: Status, val stale: Boolean, val updatedAt: Long) {
+    val dense = assets.size > 2
+}
+
 @Composable
 private fun Content(snapshot: Snapshot?, status: Status) {
     Box(
@@ -178,168 +184,188 @@ private fun Content(snapshot: Snapshot?, status: Status) {
             return@Box
         }
         val stale = status.failed || System.currentTimeMillis() - snapshot.updatedAt > STALE_AFTER_MS
-        val assets = listOf(
-            Asset("Bitcoin", "BTC", "₿", BTC, 0, snapshot.btc),
-            Asset("Gold · oz", "Gold", "Au", GOLD, 2, snapshot.gold),
-        )
-        val priceColor = if (stale) MUTED else TEXT
+        val assets = buildList {
+            add(Asset("Bitcoin", "BTC", "₿", BTC, 0, snapshot.btc))
+            add(Asset("Gold · oz", "Gold", "Au", GOLD, 2, snapshot.gold))
+            snapshot.eth?.let { add(Asset("Ethereum", "ETH", "Ξ", ETH, 2, it)) }
+        }
+        val ui = Ui(assets, if (stale) MUTED else TEXT, status, stale, snapshot.updatedAt)
         when (LocalSize.current) {
-            TINY -> Tiny(assets, priceColor)
-            NARROW -> Narrow(assets, priceColor)
-            SMALL -> Small(assets, priceColor)
-            WIDE -> Wide(assets, priceColor)
-            MEDIUM -> Medium(assets, priceColor, status, stale, snapshot.updatedAt)
-            else -> Large(assets, priceColor, status, stale, snapshot.updatedAt)
+            TINY -> Tiny(ui)
+            NARROW -> Narrow(ui)
+            SMALL -> Small(ui)
+            WIDE -> Wide(ui)
+            MEDIUM -> Medium(ui)
+            else -> Large(ui)
         }
     }
 }
 
-// 1×1: both tickers, compact numbers, direction arrow only.
+// 1×1: one row per asset, compact numbers and direction. The whole widget is the refresh button.
 @Composable
-private fun Tiny(assets: List<Asset>, priceColor: Color) {
-    Column(GlanceModifier.fillMaxSize().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        assets.forEachIndexed { i, asset ->
-            if (i > 0) Spacer(GlanceModifier.height(6.dp))
+private fun Tiny(ui: Ui) {
+    Column(GlanceModifier.fillMaxSize().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        ui.assets.forEachIndexed { i, asset ->
+            if (i > 0) Spacer(GlanceModifier.height(3.dp))
             Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Coin(asset, 14.dp)
+                Coin(asset, 12.dp)
                 Spacer(GlanceModifier.width(4.dp))
-                Label(asset.compact(), 13.sp, priceColor, FontWeight.Bold)
+                Label(asset.compact(), 12.sp, ui.priceColor, FontWeight.Bold)
                 Spacer(GlanceModifier.defaultWeight())
-                Label(if (asset.up) "▲" else "▼", 10.sp, asset.changeColor)
+                Label(if (asset.up) "▲" else "▼", 9.sp, asset.changeColor)
             }
         }
     }
 }
 
-// 2×1: side by side with percentage change.
+// 2×1: one column per asset, refresh on the right.
 @Composable
-private fun Narrow(assets: List<Asset>, priceColor: Color) {
-    Row(GlanceModifier.fillMaxSize().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        assets.forEachIndexed { i, asset ->
-            if (i > 0) Spacer(GlanceModifier.width(8.dp))
+private fun Narrow(ui: Ui) {
+    Row(GlanceModifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        ui.assets.forEach { asset ->
             Column(GlanceModifier.defaultWeight()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Coin(asset, 14.dp)
-                    Spacer(GlanceModifier.width(4.dp))
-                    Label(asset.short, 11.sp, MUTED)
+                    Coin(asset, 12.dp)
+                    Spacer(GlanceModifier.width(3.dp))
+                    Label(asset.compact(), if (ui.dense) 12.sp else 14.sp, ui.priceColor, FontWeight.Bold)
                 }
-                Label("$" + asset.compact(), 16.sp, priceColor, FontWeight.Bold)
-                Label(asset.change(), 11.sp, asset.changeColor, FontWeight.Medium)
+                Label(asset.change(), 10.sp, asset.changeColor, FontWeight.Medium)
             }
+            Spacer(GlanceModifier.width(4.dp))
         }
+        RefreshSlot(ui.status, 24.dp)
     }
 }
 
-// 2×2: stacked tiles with sparklines.
+// 2×2: status row with refresh, then one card per asset.
 @Composable
-private fun Small(assets: List<Asset>, priceColor: Color) {
-    Column(GlanceModifier.fillMaxSize().padding(8.dp)) {
-        assets.forEachIndexed { i, asset ->
-            if (i > 0) Spacer(GlanceModifier.height(6.dp))
-            Column(GlanceModifier.defaultWeight().fillMaxWidth().cornerRadius(14.dp).background(CARD).padding(10.dp)) {
-                Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Coin(asset, 16.dp)
-                    Spacer(GlanceModifier.width(4.dp))
-                    Label(asset.short, 11.sp, TEXT, FontWeight.Medium)
-                    Spacer(GlanceModifier.defaultWeight())
-                    Change(asset, 10.sp)
-                }
-                Label(asset.price(), 18.sp, priceColor, FontWeight.Bold)
-                Sparkline(asset, GlanceModifier.defaultWeight().fillMaxWidth())
-            }
+private fun Small(ui: Ui) {
+    Column(GlanceModifier.fillMaxSize().padding(6.dp)) {
+        Row(GlanceModifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            StatusDot(ui.stale)
+            Spacer(GlanceModifier.width(4.dp))
+            Label(updatedLabel(ui), 10.sp, MUTED, modifier = GlanceModifier.defaultWeight())
+            RefreshSlot(ui.status, 24.dp)
         }
-    }
-}
-
-// 4×1: one row, inline sparklines.
-@Composable
-private fun Wide(assets: List<Asset>, priceColor: Color) {
-    Row(GlanceModifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        assets.forEachIndexed { i, asset ->
-            if (i > 0) Spacer(GlanceModifier.width(12.dp))
-            Row(GlanceModifier.defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
-                Coin(asset, 20.dp)
+        ui.assets.forEach { asset ->
+            Spacer(GlanceModifier.height(4.dp))
+            Row(
+                GlanceModifier.defaultWeight().fillMaxWidth().cornerRadius(12.dp).background(CARD).padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Coin(asset, 16.dp)
                 Spacer(GlanceModifier.width(6.dp))
                 Column(GlanceModifier.defaultWeight()) {
-                    Label(asset.name, 11.sp, MUTED)
-                    Label(asset.price(full = false), 17.sp, priceColor, FontWeight.Bold)
-                    Label(asset.change(), 11.sp, asset.changeColor, FontWeight.Medium)
+                    Label(asset.short, 10.sp, MUTED)
+                    Label(asset.price(), 14.sp, ui.priceColor, FontWeight.Bold)
                 }
-                Sparkline(asset, GlanceModifier.width(36.dp).height(24.dp))
-            }
-        }
-    }
-}
-
-// 4×2: header, two cards with charts.
-@Composable
-private fun Medium(assets: List<Asset>, priceColor: Color, status: Status, stale: Boolean, updatedAt: Long) {
-    Column(GlanceModifier.fillMaxSize().padding(12.dp)) {
-        Row(GlanceModifier.fillMaxWidth().height(28.dp), verticalAlignment = Alignment.CenterVertically) {
-            Label("Live prices", 13.sp, TEXT, FontWeight.Bold)
-            Spacer(GlanceModifier.width(6.dp))
-            StatusDot(status, stale)
-            Spacer(GlanceModifier.width(6.dp))
-            Label(updatedLabel(stale, updatedAt), 11.sp, MUTED)
-            Spacer(GlanceModifier.defaultWeight())
-            RefreshButton(20.dp)
-        }
-        Spacer(GlanceModifier.height(8.dp))
-        Row(GlanceModifier.defaultWeight().fillMaxWidth()) {
-            assets.forEachIndexed { i, asset ->
-                if (i > 0) Spacer(GlanceModifier.width(8.dp))
-                Column(GlanceModifier.defaultWeight().fillMaxHeight().cornerRadius(14.dp).background(CARD).padding(10.dp)) {
-                    Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Coin(asset, 18.dp)
-                        Spacer(GlanceModifier.width(6.dp))
-                        Label(asset.name, 12.sp, TEXT, FontWeight.Medium)
-                        Spacer(GlanceModifier.defaultWeight())
-                        Label(status.range.label, 11.sp, MUTED)
-                    }
-                    Label(asset.price(), 20.sp, priceColor, FontWeight.Bold)
-                    Change(asset, 11.sp)
-                    Sparkline(asset, GlanceModifier.defaultWeight().fillMaxWidth().padding(top = 4.dp))
+                Column(horizontalAlignment = Alignment.End) {
+                    Label(asset.change(), 10.sp, asset.changeColor, FontWeight.Medium)
+                    Sparkline(asset, GlanceModifier.width(44.dp).height(14.dp))
                 }
             }
         }
     }
 }
 
-// 4×3 and up: range picker, high/low, footer.
+// 4×1: one segment per asset, refresh on the right.
 @Composable
-private fun Large(assets: List<Asset>, priceColor: Color, status: Status, stale: Boolean, updatedAt: Long) {
+private fun Wide(ui: Ui) {
+    Row(GlanceModifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        ui.assets.forEach { asset ->
+            Row(GlanceModifier.defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
+                Coin(asset, 18.dp)
+                Spacer(GlanceModifier.width(6.dp))
+                Column(GlanceModifier.defaultWeight()) {
+                    Label(asset.price(full = false), if (ui.dense) 14.sp else 16.sp, ui.priceColor, FontWeight.Bold)
+                    Label(asset.change(), 10.sp, asset.changeColor, FontWeight.Medium)
+                }
+                if (!ui.dense) Sparkline(asset, GlanceModifier.width(32.dp).height(20.dp))
+            }
+            Spacer(GlanceModifier.width(8.dp))
+        }
+        RefreshSlot(ui.status, 28.dp)
+    }
+}
+
+// 4×2: header with refresh, one card per asset with a chart.
+@Composable
+private fun Medium(ui: Ui) {
     Column(GlanceModifier.fillMaxSize().padding(12.dp)) {
         Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Label("Live prices", 13.sp, TEXT, FontWeight.Bold)
             Spacer(GlanceModifier.width(6.dp))
-            StatusDot(status, stale)
-            Spacer(GlanceModifier.defaultWeight())
-            RangePicker(status.range)
+            StatusDot(ui.stale)
+            Spacer(GlanceModifier.width(6.dp))
+            Label(updatedLabel(ui), 11.sp, MUTED, modifier = GlanceModifier.defaultWeight())
+            RefreshSlot(ui.status, 28.dp)
         }
-        assets.forEach { asset ->
-            Spacer(GlanceModifier.height(8.dp))
-            Row(GlanceModifier.defaultWeight().fillMaxWidth().cornerRadius(14.dp).background(CARD).padding(10.dp)) {
-                Column(GlanceModifier.width(120.dp).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Coin(asset, 18.dp)
-                        Spacer(GlanceModifier.width(6.dp))
-                        Label(asset.name, 12.sp, TEXT, FontWeight.Medium)
+        Spacer(GlanceModifier.height(6.dp))
+        Row(GlanceModifier.defaultWeight().fillMaxWidth()) {
+            ui.assets.forEachIndexed { i, asset ->
+                if (i > 0) Spacer(GlanceModifier.width(6.dp))
+                Column(GlanceModifier.defaultWeight().fillMaxHeight().cornerRadius(14.dp).background(CARD).padding(8.dp)) {
+                    Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Coin(asset, 16.dp)
+                        Spacer(GlanceModifier.width(5.dp))
+                        Label(if (ui.dense) asset.short else asset.name, 11.sp, TEXT, FontWeight.Medium, GlanceModifier.defaultWeight())
+                        if (!ui.dense) Label(ui.status.range.label, 11.sp, MUTED)
                     }
-                    Label(asset.price(), 22.sp, priceColor, FontWeight.Bold)
-                    Change(asset, 11.sp)
+                    Label(asset.price(full = !ui.dense), if (ui.dense) 15.sp else 19.sp, ui.priceColor, FontWeight.Bold)
+                    Change(asset, 10.sp)
+                    Sparkline(asset, GlanceModifier.defaultWeight().fillMaxWidth().padding(top = 2.dp))
+                }
+            }
+        }
+    }
+}
+
+// 4×3 and up: range picker, one card per asset with high/low, footer with refresh.
+@Composable
+private fun Large(ui: Ui) {
+    Column(GlanceModifier.fillMaxSize().padding(12.dp)) {
+        Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Label("Live prices", 13.sp, TEXT, FontWeight.Bold)
+            Spacer(GlanceModifier.width(6.dp))
+            StatusDot(ui.stale)
+            Spacer(GlanceModifier.defaultWeight())
+            RangePicker(ui.status.range)
+        }
+        ui.assets.forEach { asset ->
+            Spacer(GlanceModifier.height(6.dp))
+            Row(
+                GlanceModifier.defaultWeight().fillMaxWidth().cornerRadius(14.dp).background(CARD)
+                    .padding(horizontal = 10.dp, vertical = if (ui.dense) 6.dp else 10.dp),
+            ) {
+                Column(GlanceModifier.width(116.dp).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
+                    if (ui.dense) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Coin(asset, 16.dp)
+                            Spacer(GlanceModifier.width(5.dp))
+                            Label(asset.price(), 17.sp, ui.priceColor, FontWeight.Bold)
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Coin(asset, 18.dp)
+                            Spacer(GlanceModifier.width(6.dp))
+                            Label(asset.name, 12.sp, TEXT, FontWeight.Medium)
+                        }
+                        Label(asset.price(), 21.sp, ui.priceColor, FontWeight.Bold)
+                    }
+                    Change(asset, 10.sp)
                 }
                 Spacer(GlanceModifier.width(8.dp))
                 Column(GlanceModifier.defaultWeight().fillMaxHeight(), horizontalAlignment = Alignment.End) {
-                    Label("H " + String.format(Locale.US, "%,.${asset.decimals}f", asset.quote.high), 10.sp, MUTED)
+                    Label("H " + String.format(Locale.US, "%,.${asset.decimals}f", asset.quote.high), 9.sp, MUTED)
                     Sparkline(asset, GlanceModifier.defaultWeight().fillMaxWidth())
-                    Label("L " + String.format(Locale.US, "%,.${asset.decimals}f", asset.quote.low), 10.sp, MUTED)
+                    Label("L " + String.format(Locale.US, "%,.${asset.decimals}f", asset.quote.low), 9.sp, MUTED)
                 }
             }
         }
-        Spacer(GlanceModifier.height(6.dp))
+        Spacer(GlanceModifier.height(4.dp))
         Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Label(updatedLabel(stale, updatedAt) + " · USD · Binance (gold = PAXG)", 10.sp, MUTED, modifier = GlanceModifier.defaultWeight())
-            RefreshButton(18.dp)
+            Label(updatedLabel(ui) + " · USD · Binance (gold = PAXG)", 10.sp, MUTED, modifier = GlanceModifier.defaultWeight())
+            RefreshSlot(ui.status, 28.dp)
         }
     }
 }
@@ -381,23 +407,25 @@ private fun Sparkline(asset: Asset, modifier: GlanceModifier) {
     Image(ImageProvider(asset.sparkline), contentDescription = null, modifier = modifier, contentScale = ContentScale.FillBounds)
 }
 
-// Glance has no animations: a spinner stands in for the pulsing dot while refreshing.
 @Composable
-private fun StatusDot(status: Status, stale: Boolean) {
-    if (status.refreshing) {
-        CircularProgressIndicator(GlanceModifier.size(12.dp), ColorProvider(TEXT))
-    } else {
-        Box(GlanceModifier.size(8.dp).cornerRadius(4.dp).background(if (stale) OFFLINE else UP)) {}
-    }
+private fun StatusDot(stale: Boolean) {
+    Box(GlanceModifier.size(8.dp).cornerRadius(4.dp).background(if (stale) OFFLINE else UP)) {}
 }
 
+// Refresh button that turns into a spinner while a refresh runs. `size` is the touch area.
 @Composable
-private fun RefreshButton(size: Dp) {
-    Image(
-        ImageProvider(R.drawable.ic_refresh),
-        contentDescription = "Refresh",
-        modifier = GlanceModifier.size(size).clickable(actionRunCallback<RefreshAction>()),
-    )
+private fun RefreshSlot(status: Status, size: Dp) {
+    Box(
+        GlanceModifier.size(size).cornerRadius(size / 2).clickable(actionRunCallback<RefreshAction>()),
+        contentAlignment = Alignment.Center,
+    ) {
+        val icon = GlanceModifier.size(size * 0.7f)
+        if (status.refreshing) {
+            CircularProgressIndicator(icon, ColorProvider(TEXT))
+        } else {
+            Image(ImageProvider(R.drawable.ic_refresh), contentDescription = "Refresh", modifier = icon)
+        }
+    }
 }
 
 @Composable
@@ -418,9 +446,9 @@ private fun RangePicker(selected: Range) {
 }
 
 @Composable
-private fun updatedLabel(stale: Boolean, updatedAt: Long): String {
-    val time = DateFormat.getTimeFormat(LocalContext.current).format(Date(updatedAt))
-    return if (stale) "Offline · last $time" else "Updated $time"
+private fun updatedLabel(ui: Ui): String {
+    val time = DateFormat.getTimeFormat(LocalContext.current).format(Date(ui.updatedAt))
+    return if (ui.stale) "Offline · last $time" else "Updated $time"
 }
 
 // Responsive mode sends every layout in one update, so each asset's chart is drawn once and shared.

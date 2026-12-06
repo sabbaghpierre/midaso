@@ -20,10 +20,11 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 
     override suspend fun doWork(): Result {
         val ids = GlanceAppWidgetManager(applicationContext).getGlanceIds(MidasoWidget::class.java)
+        val withEth = Settings.showEth(applicationContext)
         val fetched = mutableMapOf<Range, Snapshot?>()
         for (id in ids) {
             val range = rangeOf(getAppWidgetState(applicationContext, PreferencesGlanceStateDefinition, id))
-            if (range !in fetched) fetched[range] = runCatching { Binance.fetch(range) }.getOrNull()
+            if (range !in fetched) fetched[range] = runCatching { Binance.fetch(range, withEth) }.getOrNull()
             val snapshot = fetched[range]
             updateAppWidgetState(applicationContext, id) { prefs ->
                 if (snapshot != null) prefs[SnapshotKey] = snapshot.toJson()

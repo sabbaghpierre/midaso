@@ -24,14 +24,19 @@ data class Quote(
     val changePercent get() = change / (price - change) * 100
 }
 
-data class Snapshot(val btc: Quote, val gold: Quote, val updatedAt: Long)
+data class Snapshot(val btc: Quote, val gold: Quote, val eth: Quote?, val updatedAt: Long)
 
 /** Public Binance market data. Gold is PAX Gold (PAXG), a token backed by one troy ounce. */
 object Binance {
     private const val KLINES = "https://data-api.binance.vision/api/v3/klines"
 
-    suspend fun fetch(range: Range): Snapshot = withContext(Dispatchers.IO) {
-        Snapshot(quote("BTCUSDT", range), quote("PAXGUSDT", range), System.currentTimeMillis())
+    suspend fun fetch(range: Range, withEth: Boolean): Snapshot = withContext(Dispatchers.IO) {
+        Snapshot(
+            btc = quote("BTCUSDT", range),
+            gold = quote("PAXGUSDT", range),
+            eth = if (withEth) quote("ETHUSDT", range) else null,
+            updatedAt = System.currentTimeMillis(),
+        )
     }
 
     private fun quote(symbol: String, range: Range): Quote {
@@ -61,12 +66,18 @@ object Binance {
 fun Snapshot.toJson(): String = JSONObject()
     .put("btc", btc.toJson())
     .put("gold", gold.toJson())
+    .put("eth", eth?.toJson())
     .put("updatedAt", updatedAt)
     .toString()
 
 fun snapshotFromJson(json: String): Snapshot {
     val o = JSONObject(json)
-    return Snapshot(quoteFromJson(o.getJSONObject("btc")), quoteFromJson(o.getJSONObject("gold")), o.getLong("updatedAt"))
+    return Snapshot(
+        btc = quoteFromJson(o.getJSONObject("btc")),
+        gold = quoteFromJson(o.getJSONObject("gold")),
+        eth = o.optJSONObject("eth")?.let(::quoteFromJson),
+        updatedAt = o.getLong("updatedAt"),
+    )
 }
 
 private fun Quote.toJson() = JSONObject()
